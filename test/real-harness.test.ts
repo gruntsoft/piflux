@@ -7,16 +7,22 @@
  * that everything the extension registers survives contact with the real
  * package surface (a renamed or removed export fails the import loudly).
  *
+ * It also diffs the extension's replicas of pi internals (`parseCommandArgs`,
+ * `encodeSessionDirName`) against the installed package's own implementations,
+ * reached by file URL derived from `import.meta.resolve` — a moved or renamed
+ * internal module fails loudly with a message naming the path, never a skip.
+ *
  * This test intentionally does not skip when `node_modules` is missing: a
  * silent skip would recreate the drift blind spot it exists to close. Run
  * `npm install` first.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { encodeSessionDirName } from "../extensions/paths.ts";
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -40,6 +46,76 @@ interface RecordedCommand {
 	description?: string;
 	handler: (args: string, ctx: unknown) => Promise<void> | void;
 }
+
+async function loadHarnessInternals(): Promise<{
+	parseCommandArgs: (argsString: string) => string[];
+	getDefaultSessionDir: (cwd: string, agentDir: string) => string;
+}> {
+	const distDir = dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")));
+	const load = async (relativePath: string): Promise<Record<string, unknown>> => {
+		try {
+			return (await import(pathToFileURL(join(distDir, relativePath)).href)) as Record<string, unknown>;
+		} catch (error) {
+			throw new Error(
+				`Cannot load pi's internal module dist/${relativePath} — pi moved it. Update this test's path and re-check the extension's replicas against the new implementation.`,
+				{ cause: error },
+			);
+		}
+	};
+	const templates = await load("core/prompt-templates.js");
+	const sessions = await load("core/session-manager.js");
+	if (typeof templates.parseCommandArgs !== "function" || typeof sessions.getDefaultSessionDir !== "function") {
+		throw new Error("pi's prompt-templates / session-manager modules no longer export parseCommandArgs / getDefaultSessionDir — re-check the extension's replicas.");
+	}
+	return {
+		parseCommandArgs: templates.parseCommandArgs as (argsString: string) => string[],
+		getDefaultSessionDir: sessions.getDefaultSessionDir as (cwd: string, agentDir: string) => string,
+	};
+}
+
+test("replica parity: parseCommandArgs matches the installed pi implementation", async () => {
+	const { parseCommandArgs: piParseCommandArgs } = await loadHarnessInternals();
+	const corpus = [
+		"",
+		"   ",
+		"branch-name",
+		"fix the user's auth",
+		"handle don't-crash and it's edge",
+		'one "two words" three',
+		'say "it\\"s fine"',
+		'say "unclosed',
+		'keep "" empty',
+		"a 'single quoted' b",
+		"don't 'mix' it's \"fine\"",
+		"trailing space ",
+		'  "leading"',
+		'"quoted branch" extra',
+	];
+	for (const input of corpus) {
+		assert.equal(
+			JSON.stringify(extensionModule.parseCommandArgs(input)),
+			JSON.stringify(piParseCommandArgs(input)),
+			`parseCommandArgs(${JSON.stringify(input)}) diverges from pi — re-sync the replica in extensions/index.ts`,
+		);
+	}
+});
+
+test("replica parity: encodeSessionDirName matches the installed pi session-dir encoding", async () => {
+	const { getDefaultSessionDir } = await loadHarnessInternals();
+	const agentDir = mkdtempSync(join(packageRoot, "node_modules", ".pi-session-dir-test-"));
+	try {
+		const cwds = [packageRoot, "/", "/a/b c/d", "/with:colon/x", "/héllo/ü", join(packageRoot, "deep", "nested")];
+		for (const cwd of cwds) {
+			assert.equal(
+				encodeSessionDirName(cwd),
+				basename(getDefaultSessionDir(cwd, agentDir)),
+				`encodeSessionDirName(${JSON.stringify(cwd)}) diverges from pi's session-dir encoding — re-sync the replica in extensions/paths.ts`,
+			);
+		}
+	} finally {
+		rmSync(agentDir, { recursive: true, force: true });
+	}
+});
 
 test("real harness: the extension registers all 10 commands and 3 events against the installed pi packages", () => {
 	const commands = new Map<string, RecordedCommand>();

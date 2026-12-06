@@ -122,7 +122,9 @@ test("installed @earendil-works harness packages match the running pi version", 
 		assert.equal(
 			installed,
 			piVersion,
-			`${pkg} is installed at ${installed} but pi is running ${piVersion} — refresh the dev-time harness (npm install ${pkg}@${piVersion})`,
+			// Lockfile-only refresh: these packages are peerDependencies pinned at "*",
+			// and `npm install <pkg>@<ver>` would rewrite that range to ^<ver>.
+			`${pkg} is installed at ${installed} but pi is running ${piVersion} — refresh the dev-time harness (npm update @earendil-works/pi-coding-agent @earendil-works/pi-tui)`,
 		);
 	}
 });

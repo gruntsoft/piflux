@@ -1,0 +1,12 @@
+{
+	"compilerOptions": {
+		"noEmit": true,
+		"strict": true,
+		"target": "ES2022",
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"allowImportingTsExtensions": true,
+		"skipLibCheck": true
+	},
+	"include": ["extensions/**/*.ts", "test/real-harness.test.ts", "test/harness-parity.test.ts"]
+}

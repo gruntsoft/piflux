@@ -1,6 +1,6 @@
 {
   "name": "@gruntsoft/piflux",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "description": "A human-in-the-loop coding workflow for Pi Coding Agent: plan, implement, review, and ship across focused agent sessions.",
   "repository": {
@@ -26,7 +26,8 @@
     "@earendil-works/pi-tui": "*"
   },
   "scripts": {
-    "test": "node --test \"test/*.test.ts\""
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "npm run typecheck && node --test \"test/*.test.ts\""
   },
   "pi": {
     "extensions": [
@@ -35,7 +36,10 @@
     "image": "https://raw.githubusercontent.com/gruntsoft/piflux/main/docs/basic-workflow.png"
   },
   "allowScripts": {
-    "@google/genai@2.21.0": true,
     "protobufjs@7.6.6": true
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "5.9.3"
   }
 }

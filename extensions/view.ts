@@ -399,7 +399,7 @@ export function openContentPager(ctx: ExtensionCommandContext, options: ContentP
 			let scrollTop = 0;
 			let viewportHeight = Math.max(1, tui.terminal.rows - OVERLAY_CHROME);
 			let cachedWidth = -1;
-			let cachedLines: string[] = [];
+			let cachedLines: readonly string[] = [];
 			let contentHeight = 0;
 
 			return {

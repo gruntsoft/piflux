@@ -34,7 +34,7 @@
  *   (see performCleanup). `/abandon` (any step) does the same.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { type Dirent, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -46,7 +46,7 @@ import {
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Key, matchesKey, SelectList, Text } from "@earendil-works/pi-tui";
-import { createWorkflowViewer, isViewTarget, viewArgumentCompletions } from "./view.ts";
+import { createWorkflowViewer, isViewTarget, selectListTheme, viewArgumentCompletions } from "./view.ts";
 import { createHistoryViewer, historyArgumentCompletions, isHistoryOutcome } from "./history.ts";
 
 type StepName = "start" | "plan" | "code" | "review" | "icode" | "ireview" | "ship" | "done" | "abandon";
@@ -166,27 +166,53 @@ export const artifactsOutcomeLine = (result: CleanupResult): string => {
 // Prompt template helpers (pure, module-level — unit-testable)
 // ------------------------------------------------------------------
 
-/** Replicates pi's parseCommandArgs (quote-aware argument splitting). */
+/** Replicates pi's parseCommandArgs (quote-aware argument splitting); matches pi >= 1.5.1 and is diffed against pi by test/real-harness.test.ts. */
 export function parseCommandArgs(argsString: string): string[] {
 	const args: string[] = [];
 	let current = "";
+	// Tracks whether a token has started, so quoted empty strings ("" or '') are kept as arguments
+	let hasToken = false;
 	let inQuote: string | null = null;
-	for (const char of argsString) {
+	// Where the open quote started, so an unclosed quote can be re-read as literal text
+	let quoteStart = 0;
+	for (let i = 0; i < argsString.length; i++) {
+		const char = argsString[i];
 		if (inQuote) {
-			if (char === inQuote) inQuote = null;
-			else current += char;
-		} else if (char === '"' || char === "'") {
+			if (char === "\\" && argsString[i + 1] === inQuote) {
+				// A backslash before the open quote's character keeps it as text: "say \"hi\"" gives say "hi"
+				current += inQuote;
+				i++;
+			} else if (char === inQuote) {
+				inQuote = null;
+			} else {
+				current += char;
+			}
+		} else if ((char === '"' || char === "'") && !hasToken) {
+			// Quotes only open at the start of an argument, so apostrophes inside words stay literal
 			inQuote = char;
+			quoteStart = i;
+			hasToken = true;
 		} else if (/\s/.test(char)) {
-			if (current) {
+			if (hasToken) {
 				args.push(current);
 				current = "";
+				hasToken = false;
 			}
 		} else {
 			current += char;
+			hasToken = true;
+		}
+		if (inQuote && i === argsString.length - 1) {
+			// Unclosed quote: keep the quote character as text and parse the rest normally
+			// (current was empty when the quote opened, because quotes only open a new argument)
+			inQuote = null;
+			current = argsString[quoteStart];
+			i = quoteStart;
 		}
 	}
-	if (current) args.push(current);
+	if (hasToken) {
+		args.push(current);
+	}
 	return args;
 }
 
@@ -537,7 +563,7 @@ export default function workflowOrchestrator(pi: ExtensionAPI) {
 	function findBranchFromStartArtifacts(cwd: string): string | null {
 		const root = workflowRootFor(cwd);
 		if (!existsSync(root)) return null;
-		let entries: string[];
+		let entries: Dirent[];
 		try {
 			entries = readdirSync(root, { withFileTypes: true });
 		} catch {
@@ -1555,16 +1581,6 @@ export default function workflowOrchestrator(pi: ExtensionAPI) {
 		return ctx.modelRegistry.getAvailable();
 	}
 
-	function selectListTheme(theme: { fg: (color: string, text: string) => string }) {
-		return {
-			selectedPrefix: (t: string) => theme.fg("accent", t),
-			selectedText: (t: string) => theme.fg("accent", t),
-			description: (t: string) => theme.fg("muted", t),
-			scrollInfo: (t: string) => theme.fg("dim", t),
-			noMatch: (t: string) => theme.fg("warning", t),
-		};
-	}
-
 	/** Effective-config summary for a step row: `code — anthropic/claude-sonnet-4-5 · high`, or `unset · default: high`. */
 	function stepSummary(step: StepName, fileStep: StepSettings | undefined): string {
 		const model = typeof fileStep?.model === "string" ? fileStep.model : "unset";
@@ -1596,7 +1612,7 @@ export default function workflowOrchestrator(pi: ExtensionAPI) {
 		// Screen 1: pick a step. Backspace unsets the selected step in place
 		// (rebuilding the list), Enter opens the model picker, Esc closes.
 		const stepPicker = () =>
-			ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
+			ctx.ui.custom<StepName | null>((tui, theme, _kb, done) => {
 				const container = new Container();
 				container.addChild(new DynamicBorder((s: string) => theme.fg("accent", s)));
 				container.addChild(new Text(theme.fg("accent", theme.bold("Workflow settings — step")), 1, 0));
@@ -1612,7 +1628,7 @@ export default function workflowOrchestrator(pi: ExtensionAPI) {
 						Math.min(WORKFLOW_COMMANDS.length, 10),
 						selectListTheme(theme),
 					);
-					list.onSelect = (item) => done(item.value);
+					list.onSelect = (item) => done(item.value as StepName);
 					list.onCancel = () => done(null);
 					return list;
 				};

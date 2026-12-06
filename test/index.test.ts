@@ -20,7 +20,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 register(new URL("./hooks.mjs", import.meta.url));
 
 const extensionModule = await import("../extensions/index.ts");
-const { substituteArgs, mergeStepSettings, serializeSettings, setStepInFile, unsetStepInFile, levelsForModel, parsePlanMetadata, artifactsOutcomeLine, sessionsOutcomeLine } = extensionModule;
+const { substituteArgs, parseCommandArgs, mergeStepSettings, serializeSettings, setStepInFile, unsetStepInFile, levelsForModel, parsePlanMetadata, artifactsOutcomeLine, sessionsOutcomeLine } = extensionModule;
 
 const pathsModule = await import("../extensions/paths.ts");
 const { encodeSessionDirName, historyRootFor, slugifyBranch, workflowRootFor } = pathsModule;
@@ -2058,10 +2058,28 @@ test("quoted and multi-word arguments parse like pi's command args", async () =>
 		assert.ok(!result.text.includes("$@"), "empty quoted argument expands to nothing");
 
 		result = await fireInput(h, '/plan "unclosed', "extension");
-		assert.ok(result.text.includes("**unclosed**"), "unclosed quote keeps the raw text");
+		assert.ok(result.text.includes('**"unclosed**'), "unclosed quote is kept as text");
+
+		result = await fireInput(h, "/plan fix the user's auth", "extension");
+		assert.ok(result.text.includes("**fix the user's auth**"), "apostrophes inside words stay literal");
+
+		result = await fireInput(h, '/plan say "it\\"s fine"', "extension");
+		assert.ok(result.text.includes('**say it"s fine**'), "escaped quote becomes a literal quote inside the argument");
 	} finally {
 		h.destroy();
 	}
+});
+
+test("parseCommandArgs matches pi >= 1.5.1 quoting rules", () => {
+	assert.deepEqual(parseCommandArgs("fix the user's auth"), ["fix", "the", "user's", "auth"]);
+	assert.deepEqual(parseCommandArgs("handle don't-crash and it's edge"), ["handle", "don't-crash", "and", "it's", "edge"]);
+	assert.deepEqual(parseCommandArgs('say "hello world"'), ["say", "hello world"]);
+	assert.deepEqual(parseCommandArgs('say "it\\"s fine"'), ["say", 'it"s fine']);
+	assert.deepEqual(parseCommandArgs('say "unclosed'), ["say", '"unclosed']);
+	assert.deepEqual(parseCommandArgs('keep "" empty'), ["keep", "", "empty"]);
+	assert.deepEqual(parseCommandArgs('"quoted branch" extra'), ["quoted branch", "extra"]);
+	assert.deepEqual(parseCommandArgs(""), []);
+	assert.deepEqual(parseCommandArgs("   "), []);
 });
 
 test("positional, default, and slice placeholders expand correctly", () => {
